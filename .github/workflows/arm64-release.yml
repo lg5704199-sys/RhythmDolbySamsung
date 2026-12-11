@@ -1,0 +1,57 @@
+name: Build arm64 release APK (fast)
+
+# Single, signed-or-debug-keyed *release* APK for 64-bit phones (e.g. Galaxy A36).
+# Run manually: Actions > "Build arm64 release APK (fast)" > Run workflow.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - name: set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          java-version: '17'
+          distribution: 'zulu'
+          cache: gradle
+
+      - name: Setup Android-SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: ''
+
+      # Optional: if the SIGNING_* secrets exist the APK is signed with your key
+      # (updates install over each other); otherwise it falls back to the debug key.
+      - name: Create files for signing (optional)
+        env:
+          SIGNING_KEYSTORE: ${{ secrets.SIGNING_KEYSTORE }}
+          SIGNING_PROPERTIES: ${{ secrets.SIGNING_PROPERTIES }}
+        run: |
+          if [ -n "$SIGNING_KEYSTORE" ] && [ -n "$SIGNING_PROPERTIES" ]; then
+            mkdir -p config/signing .config
+            printf '%s' "$SIGNING_KEYSTORE" | base64 -di > ./config/signing/rhythm_keystore.jks
+            printf '%s' "$SIGNING_PROPERTIES" | base64 -di > ./.config/keystore.properties
+          else
+            echo "No signing secrets: release APK will use the debug keystore."
+          fi
+
+      - name: Build release APK (github flavor, arm64-v8a only)
+        run: |
+          chmod +x ./gradlew
+          ./gradlew assembleGithubRelease -PonlyAbi=arm64-v8a --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rhythm-arm64-release
+          path: app/build/outputs/apk/github/release/Rhythm-*-githubRelease-arm64-v8a.apk
+          if-no-files-found: error

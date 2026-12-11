@@ -183,12 +183,19 @@ android {
     }
 
     // ABI splits: create smaller per-architecture APKs (reduces size by ~5–10 MB each)
+    // Pass -PonlyAbi=arm64-v8a to build a single-architecture APK (no universal APK) for faster CI builds.
+    val onlyAbi = project.findProperty("onlyAbi")?.toString()?.takeIf { it.isNotBlank() }
     splits {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
-            isUniversalApk = true // also keep a universal APK for IzzyOnDroid/F-Droid
+            if (onlyAbi != null) {
+                include(onlyAbi)
+                isUniversalApk = false
+            } else {
+                include("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+                isUniversalApk = true // also keep a universal APK for IzzyOnDroid/F-Droid
+            }
         }
     }
 
