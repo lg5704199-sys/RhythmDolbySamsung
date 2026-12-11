@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Rhythm</string>
+    <string name="app_name">Rhythm Atmos</string>
     <!-- Common Labels -->
     <string name="home">Ana sayfa</string>
     <string name="library">Kütüphane</string>
