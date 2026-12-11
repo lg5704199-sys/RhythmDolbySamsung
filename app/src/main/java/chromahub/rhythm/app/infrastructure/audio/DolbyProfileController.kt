@@ -35,6 +35,13 @@ class DolbyProfileController(context: Context) {
         private const val FALLBACK_PROFILE = 0 // Dynamic / Auto, what Sound Alive uses by default
         private const val POLL_MS = 2000L
         private val BURST_MS = longArrayOf(250L, 1000L)
+
+        // DIAGNOSTIC: when true, instead of asserting Game1, step through candidate profile ids
+        // (one every PROBE_STEP_MS) and log each, so logcat shows which ids the audio effect
+        // actually accepts ("DlbEffectContext: setProfile(profile=N)"). Set to false afterwards.
+        private const val PROBE = true
+        private const val PROBE_STEP_MS = 3000L
+        private val PROBE_IDS = intArrayOf(4, 3, 2, 1, 5, 6, 7, 8, 9, 0)
     }
 
     private val audioManager =
@@ -99,6 +106,7 @@ class DolbyProfileController(context: Context) {
         handler.removeCallbacksAndMessages(null)
         if (!engaged) return
         engaged = false
+        probed = false
         lastLoggedState = null
         val kv = "$KEY_ENABLE=$previousEnable;$KEY_PROFILE=$previousProfile"
         runCatching { audioManager.setParameters(kv) }
@@ -106,8 +114,25 @@ class DolbyProfileController(context: Context) {
         Log.i(TAG, "Left Dolby track, restored $kv")
     }
 
+    private var probed = false
+
+    private fun runProbe() {
+        if (probed) return
+        probed = true
+        PROBE_IDS.forEachIndexed { i, id ->
+            handler.postDelayed({
+                if (!engaged) return@postDelayed
+                val kv = "$KEY_ENABLE=1;$KEY_PROFILE=$id"
+                runCatching { audioManager.setParameters(kv) }
+                    .onFailure { Log.w(TAG, "PROBE setParameters threw: $it") }
+                Log.i(TAG, "PROBE step ${i + 1}/${PROBE_IDS.size}: sent $kv")
+            }, 2000L + i * PROBE_STEP_MS)
+        }
+    }
+
     private fun startAsserting() {
         handler.removeCallbacksAndMessages(null)
+        if (PROBE) { runProbe(); return }
         assertProfile()
         BURST_MS.forEach { handler.postDelayed({ if (engaged) assertProfile() }, it) }
         handler.postDelayed(pollRunnable, POLL_MS)
