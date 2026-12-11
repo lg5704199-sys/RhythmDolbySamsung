@@ -210,6 +210,7 @@ class RhythmPlayerEngine(
 
     // Audio Focus Management — managed manually so both players share a single focus request
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val dolbyProfile = chromahub.rhythm.app.infrastructure.audio.DolbyProfileController(appContext)
     private var audioFocusRequest: AudioFocusRequest? = null
     private var isFocusLossPause = false
 
@@ -243,6 +244,7 @@ class RhythmPlayerEngine(
     private val masterPlayerListener = object : Player.Listener {
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             _playWhenReadyFlow.value = playWhenReady
+            dolbyProfile.onPlayingChanged(playWhenReady)
             if (::playerA.isInitialized) {
                 playerA.setWakeMode(if (playWhenReady) C.WAKE_MODE_LOCAL else C.WAKE_MODE_NONE)
             }
@@ -274,6 +276,7 @@ class RhythmPlayerEngine(
         override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
             Log.d(TAG, "Tracks changed")
             val format = tracks.getFirstSelectedTrackFormatByType(C.TRACK_TYPE_AUDIO) ?: (masterPlayer as? ExoPlayer)?.audioFormat
+            dolbyProfile.onAudioFormat(format)
             if (format != null) {
                 val info = ReplayGainUtil.parse(format)
                 masterPlayer.currentMediaItem?.mediaId?.let { id ->
@@ -1461,6 +1464,7 @@ class RhythmPlayerEngine(
     }
 
     fun release() {
+        dolbyProfile.release()
         setPauseAtEndOfMediaItems(false)
         transitionJob?.cancel()
         // Cancel the engine scope so long-running StateFlow collections
