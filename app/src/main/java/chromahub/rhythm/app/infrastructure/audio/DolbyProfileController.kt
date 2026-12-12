@@ -39,7 +39,7 @@ class DolbyProfileController(context: Context) {
         // DIAGNOSTIC: when true, instead of asserting Game1, step through candidate profile ids
         // (one every PROBE_STEP_MS) and log each, so logcat shows which ids the audio effect
         // actually accepts ("DlbEffectContext: setProfile(profile=N)"). Set to false afterwards.
-        private const val PROBE = true
+        private const val PROBE = false
         private const val PROBE_STEP_MS = 3000L
         private val PROBE_IDS = intArrayOf(4, 3, 2, 1, 5, 6, 7, 8, 9, 0)
     }
