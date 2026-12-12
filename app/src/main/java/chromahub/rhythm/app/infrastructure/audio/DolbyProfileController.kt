@@ -35,8 +35,8 @@ class DolbyProfileController(@Suppress("UNUSED_PARAMETER") context: Context) {
         private const val FALLBACK_PROFILE = 0 // Dynamic, what Sound Alive uses by default
         private const val EFFECT_PRIORITY = 1   // Sound Alive uses 0
         private const val EFFECT_SESSION = -3   // same as Sound Alive
-        private const val POLL_MS = 1500L
-        private val BURST_MS = longArrayOf(150L, 500L, 1200L)
+        private const val POLL_MS = 250L
+        private val BURST_MS = longArrayOf(50L, 150L, 400L, 800L)
         private const val CLASS_NAME = "android.media.audiofx.SemDolbyAudioEffect"
     }
 
@@ -194,6 +194,7 @@ class DolbyProfileController(@Suppress("UNUSED_PARAMETER") context: Context) {
         }
         val before = step("getProfile") { c.getMethod("getProfile").invoke(e) } as? Int
         if (before == PROFILE_GAME1) return
+        Log.i(TAG, "profile dropped to $before, reapplying")
         step("setProfileEnabled(true)") { c.getMethod("setProfileEnabled", Boolean::class.javaPrimitiveType).invoke(e, true) }
         var ok = true
         try {
