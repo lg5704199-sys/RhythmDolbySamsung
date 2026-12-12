@@ -247,6 +247,8 @@ dependencies {
     implementation(libs.androidx.compose.ui.unit)
     // Desugaring library
     coreLibraryDesugaring(libs.androidx.desugar.jdk.libs)
+    // Lets the app reach Samsung's hidden SemDolbyAudioEffect (used to select the Dolby DAX profile).
+    implementation("org.lsposed.hiddenapibypass:hiddenapibypass:4.3")
 
     // Core Android dependencies
     implementation(libs.androidx.core.ktx)
