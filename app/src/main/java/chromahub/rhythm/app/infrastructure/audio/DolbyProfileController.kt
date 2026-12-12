@@ -140,6 +140,38 @@ class DolbyProfileController(@Suppress("UNUSED_PARAMETER") context: Context) {
         }
     }
 
+    private var rawParam: Int? = null
+
+    /** Writes the profile with AudioEffect.setParameter, skipping SemDolbyAudioEffect.setProfile's Java range check. */
+    private fun rawSetProfile(c: Class<*>, e: Any, id: Int): Boolean {
+        val param = rawParam ?: run {
+            var found: Int? = null
+            var k: Class<*>? = c
+            while (k != null && found == null) {
+                for (fl in k.declaredFields) {
+                    if (java.lang.reflect.Modifier.isStatic(fl.modifiers) && fl.type == Int::class.javaPrimitiveType) {
+                        fl.isAccessible = true
+                        val v = fl.getInt(null)
+                        if (!probedFields) Log.i(TAG, "field ${k.simpleName}.${fl.name}=$v")
+                        if (fl.name == "EFFECT_PARAM_PROFILE" || fl.name == "PARAM_PROFILE") found = v
+                    }
+                }
+                k = k.superclass
+            }
+            probedFields = true
+            (found ?: 0).also { rawParam = it }
+        } ?: return false
+        val m = step("find setParameter") {
+            Class.forName("android.media.audiofx.AudioEffect").getMethod("setParameter", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+        } as? java.lang.reflect.Method ?: return false
+        val rc = step("setParameter($param,$id)") { m.invoke(e, param, id) }
+        if (!rawLogged) { rawLogged = true; Log.i(TAG, "rawSetProfile param=$param id=$id rc=$rc") }
+        return rc == 0
+    }
+
+    private var probedFields = false
+    private var rawLogged = false
+
     private var probed = false
 
     private fun step(name: String, block: () -> Any?): Any? = try {
@@ -159,16 +191,17 @@ class DolbyProfileController(@Suppress("UNUSED_PARAMETER") context: Context) {
             step("getEnabled") { c.getMethod("getEnabled").invoke(e) }?.let { Log.i(TAG, "enabled=$it") }
             step("setEnabled(true)") { c.getMethod("setEnabled", Boolean::class.javaPrimitiveType).invoke(e, true) }
             step("setProfileEnabled(true)") { c.getMethod("setProfileEnabled", Boolean::class.javaPrimitiveType).invoke(e, true) }
-            for (id in intArrayOf(0, 1, 2, 3, 4, 5, 6, 7, 8, 9)) {
-                val r = step("setProfile($id)") { c.getMethod("setProfile", Int::class.javaPrimitiveType).invoke(e, id) }
-                val g = step("getProfile") { c.getMethod("getProfile").invoke(e) }
-                Log.i(TAG, "probe id=$id ok=${r != null || true} now=$g")
-            }
         }
         val before = step("getProfile") { c.getMethod("getProfile").invoke(e) } as? Int
         if (before == PROFILE_GAME1) return
         step("setProfileEnabled(true)") { c.getMethod("setProfileEnabled", Boolean::class.javaPrimitiveType).invoke(e, true) }
-        step("setProfile($PROFILE_GAME1)") { c.getMethod("setProfile", Int::class.javaPrimitiveType).invoke(e, PROFILE_GAME1) }
+        var ok = true
+        try {
+            c.getMethod("setProfile", Int::class.javaPrimitiveType).invoke(e, PROFILE_GAME1)
+        } catch (t: Throwable) {
+            ok = false
+        }
+        if (!ok) rawSetProfile(c, e, PROFILE_GAME1)
         val after = step("getProfile") { c.getMethod("getProfile").invoke(e) } as? Int
         val state = "before=$before after=$after wanted=$PROFILE_GAME1"
         if (state != lastLogged) {
