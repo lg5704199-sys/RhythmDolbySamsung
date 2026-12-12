@@ -140,22 +140,40 @@ class DolbyProfileController(@Suppress("UNUSED_PARAMETER") context: Context) {
         }
     }
 
+    private var probed = false
+
+    private fun step(name: String, block: () -> Any?): Any? = try {
+        block()
+    } catch (t: Throwable) {
+        val root = t.cause ?: t
+        Log.w(TAG, "$name FAILED: $root | ${root.stackTrace.take(4).joinToString(" <- ")}")
+        null
+    }
+
     private fun assertProfile() {
         val e = effect ?: open() ?: return
         val c = effectClass ?: return
-        try {
-            val before = c.getMethod("getProfile").invoke(e) as? Int
-            if (before == PROFILE_GAME1) return
-            c.getMethod("setProfileEnabled", Boolean::class.javaPrimitiveType).invoke(e, true)
-            c.getMethod("setProfile", Int::class.javaPrimitiveType).invoke(e, PROFILE_GAME1)
-            val after = c.getMethod("getProfile").invoke(e) as? Int
-            val state = "before=$before after=$after wanted=$PROFILE_GAME1"
-            if (state != lastLogged) {
-                lastLogged = state
-                Log.i(TAG, "setProfile($PROFILE_GAME1): $state")
+        if (!probed) {
+            probed = true
+            step("hasControl") { c.getMethod("hasControl").invoke(e) }?.let { Log.i(TAG, "hasControl=$it") }
+            step("getEnabled") { c.getMethod("getEnabled").invoke(e) }?.let { Log.i(TAG, "enabled=$it") }
+            step("setEnabled(true)") { c.getMethod("setEnabled", Boolean::class.javaPrimitiveType).invoke(e, true) }
+            step("setProfileEnabled(true)") { c.getMethod("setProfileEnabled", Boolean::class.javaPrimitiveType).invoke(e, true) }
+            for (id in intArrayOf(0, 1, 2, 3, 4, 5, 6, 7, 8, 9)) {
+                val r = step("setProfile($id)") { c.getMethod("setProfile", Int::class.javaPrimitiveType).invoke(e, id) }
+                val g = step("getProfile") { c.getMethod("getProfile").invoke(e) }
+                Log.i(TAG, "probe id=$id ok=${r != null || true} now=$g")
             }
-        } catch (t: Throwable) {
-            Log.w(TAG, "setProfile failed: ${t.cause ?: t}")
+        }
+        val before = step("getProfile") { c.getMethod("getProfile").invoke(e) } as? Int
+        if (before == PROFILE_GAME1) return
+        step("setProfileEnabled(true)") { c.getMethod("setProfileEnabled", Boolean::class.javaPrimitiveType).invoke(e, true) }
+        step("setProfile($PROFILE_GAME1)") { c.getMethod("setProfile", Int::class.javaPrimitiveType).invoke(e, PROFILE_GAME1) }
+        val after = step("getProfile") { c.getMethod("getProfile").invoke(e) } as? Int
+        val state = "before=$before after=$after wanted=$PROFILE_GAME1"
+        if (state != lastLogged) {
+            lastLogged = state
+            Log.i(TAG, "setProfile($PROFILE_GAME1): $state")
         }
     }
 }
