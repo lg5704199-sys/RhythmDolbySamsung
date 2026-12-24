@@ -1,0 +1,161 @@
+name: Build APK com FFmpeg JOC (arm64)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  MEDIA3_TAG: '1.11.1'
+  FFMPEG_TAG: 'n8.1.1'
+  OPENJOC_REV: '42cd094f6e5c4d23410aeefb91ea6a7d875a4475'
+  API: '26'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          java-version: '17'
+          distribution: 'zulu'
+
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: ''
+
+      - name: Baixar Media3, FFmpeg e OpenJOC
+        run: |
+          W=$RUNNER_TEMP/joc
+          mkdir -p $W
+          git clone -q --depth 1 -b $MEDIA3_TAG https://github.com/androidx/media $W/media
+          git clone -q --depth 1 -b $FFMPEG_TAG https://github.com/FFmpeg/FFmpeg $W/media/libraries/decoder_ffmpeg/src/main/jni/ffmpeg
+          git clone -q https://github.com/chyinan/OpenJOC $W/openjoc
+          git -C $W/openjoc checkout -q $OPENJOC_REV
+          git -C $W/media/libraries/decoder_ffmpeg/src/main/jni/ffmpeg apply $W/openjoc/integrations/ffmpeg/native/patches/0001-*.patch
+
+      - name: Compilar OpenJOC
+        run: |
+          W=$RUNNER_TEMP/joc
+          TC=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
+          cd $W/openjoc
+          rustup target add aarch64-linux-android
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$TC/aarch64-linux-android$API-clang
+          export CC_aarch64_linux_android=$TC/aarch64-linux-android$API-clang
+          export AR_aarch64_linux_android=$TC/llvm-ar
+          cargo build -p openjoc-capi --release --locked --target aarch64-linux-android
+          P=$W/prefix
+          mkdir -p $P/include $P/lib/pkgconfig
+          cp crates/openjoc-capi/include/openjoc.h $P/include/
+          cp target/aarch64-linux-android/release/libopenjoc_capi.a $P/lib/
+          V=$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="openjoc-capi"))')
+          sed -e "s|@PREFIX@|$P|" -e "s|@VERSION@|$V|" -e 's|-lopenjoc_capi|-lopenjoc_capi -lm -ldl -llog|' crates/openjoc-capi/openjoc.pc.in > $P/lib/pkgconfig/openjoc.pc
+
+      - name: Compilar FFmpeg
+        run: |
+          W=$RUNNER_TEMP/joc
+          TC=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
+          cd $W/media/libraries/decoder_ffmpeg/src/main/jni/ffmpeg
+          DEC=""
+          for d in vorbis opus flac alac pcm_mulaw pcm_alaw mp3 aac ac3 eac3 dca mlp truehd amrnb amrwb libopenjoc; do DEC="$DEC --enable-decoder=$d"; done
+          PKG_CONFIG_LIBDIR=$W/prefix/lib/pkgconfig ./configure \
+            --libdir=android-libs/arm64-v8a --target-os=android --arch=aarch64 --cpu=armv8-a \
+            --enable-cross-compile --cross-prefix=$TC/llvm- \
+            --cc=$TC/aarch64-linux-android$API-clang --cxx=$TC/aarch64-linux-android$API-clang++ \
+            --pkg-config=pkg-config --pkg-config-flags=--static \
+            --enable-static --disable-shared --enable-pic --disable-doc --disable-programs \
+            --disable-everything --disable-avdevice --disable-avformat --disable-swscale \
+            --disable-avfilter --disable-symver --disable-v4l2-m2m --disable-vulkan \
+            --enable-swresample --enable-version3 --enable-libopenjoc $DEC \
+            || { tail -n 60 ffbuild/config.log; exit 1; }
+          make -j$(nproc)
+          make install-libs
+
+      - name: Ligar o Media3 ao OpenJOC (binaural D2)
+        run: |
+          cat > $RUNNER_TEMP/patch.py <<'PY'
+          import os, pathlib
+          w = pathlib.Path(os.environ['RUNNER_TEMP']) / 'joc'
+          mod = w / 'media/libraries/decoder_ffmpeg'
+
+          def sub(path, old, new):
+              s = path.read_text()
+              assert s.count(old) == 1, f'{path.name}: trecho nao encontrado: {old!r}'
+              path.write_text(s.replace(old, new))
+
+          java = mod / 'src/main/java/androidx/media3/decoder/ffmpeg'
+          sub(java / 'FfmpegLibrary.java',
+              'case MimeTypes.AUDIO_E_AC3_JOC:\n        return "eac3";',
+              'case MimeTypes.AUDIO_E_AC3_JOC:\n        return "libopenjoc";')
+
+          # a saida do JOC tem 2 canais, mesmo que a entrada anuncie mais
+          r = java / 'FfmpegAudioRenderer.java'
+          s = r.read_text()
+          assert 'inputFormat.channelCount' in s
+          r.write_text(s.replace('inputFormat.channelCount',
+              '(MimeTypes.AUDIO_E_AC3_JOC.equals(inputFormat.sampleMimeType) ? 2 : inputFormat.channelCount)'))
+
+          jni = mod / 'src/main/jni/ffmpeg_jni.cc'
+          sub(jni, 'int result = avcodec_open2(context, codec, NULL);',
+              'AVDictionary* options = NULL;\n'
+              '  if (strcmp(codec->name, "libopenjoc") == 0) {\n'
+              '    context->strict_std_compliance = FF_COMPLIANCE_EXPERIMENTAL;\n'
+              '    av_dict_set(&options, "render_mode", "binaural", 0);\n'
+              '    av_dict_set(&options, "hrtf", "d2", 0);\n'
+              '  }\n'
+              '  int result = avcodec_open2(context, codec, &options);\n'
+              '  av_dict_free(&options);')
+          jni.write_text('#include <string.h>\n' + jni.read_text())
+
+          lib = w / 'prefix/lib/libopenjoc_capi.a'
+          sub(mod / 'src/main/jni/CMakeLists.txt',
+              'PRIVATE avutil\n',
+              f'PRIVATE avutil\n                      PRIVATE {lib} m dl\n')
+
+          g = mod / 'build.gradle.kts'
+          g.write_text(g.read_text() + '\nandroid { defaultConfig { ndk { abiFilters.add("arm64-v8a") } } }\n')
+
+          app = pathlib.Path(os.environ['GITHUB_WORKSPACE']) / 'app/build.gradle.kts'
+          sub(app, 'implementation(libs.org.jellyfin.media3.ffmpeg.decoder)',
+              'implementation(files("libs/media3-ffmpeg-joc.aar"))\n'
+              '    implementation("androidx.media3:media3-decoder:1.11.1")')
+          PY
+          python3 $RUNNER_TEMP/patch.py
+
+      - name: Gerar o AAR
+        run: |
+          W=$RUNNER_TEMP/joc
+          cd $W/media
+          ./gradlew :lib-decoder-ffmpeg:assembleRelease --stacktrace
+          AAR=$(find . -name 'lib-decoder-ffmpeg*release.aar' | head -n1)
+          test -n "$AAR"
+          unzip -l "$AAR" | grep libffmpegJNI.so
+          mkdir -p $GITHUB_WORKSPACE/app/libs
+          cp "$AAR" $GITHUB_WORKSPACE/app/libs/media3-ffmpeg-joc.aar
+
+      - name: Assinatura (opcional)
+        env:
+          SIGNING_KEYSTORE: ${{ secrets.SIGNING_KEYSTORE }}
+          SIGNING_PROPERTIES: ${{ secrets.SIGNING_PROPERTIES }}
+        run: |
+          if [ -n "$SIGNING_KEYSTORE" ] && [ -n "$SIGNING_PROPERTIES" ]; then
+            mkdir -p config/signing .config
+            printf '%s' "$SIGNING_KEYSTORE" | base64 -di > ./config/signing/rhythm_keystore.jks
+            printf '%s' "$SIGNING_PROPERTIES" | base64 -di > ./.config/keystore.properties
+          fi
+
+      - name: Gerar o APK
+        run: |
+          touch private.properties
+          chmod +x ./gradlew
+          ./gradlew assembleGithubRelease -PonlyAbi=arm64-v8a --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rhythm-JOC-arm64
+          path: app/build/outputs/apk/github/release/*.apk
+          if-no-files-found: error
