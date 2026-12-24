@@ -150,9 +150,15 @@ jobs:
 
       - name: Gerar o APK
         run: |
+          # libera a memoria do build do Media3 e cria swap para o R8
+          (cd $RUNNER_TEMP/joc/media && ./gradlew --stop)
+          sudo fallocate -l 8G /mnt/swap-joc && sudo chmod 600 /mnt/swap-joc
+          sudo mkswap /mnt/swap-joc && sudo swapon /mnt/swap-joc
+          free -h
           touch private.properties
           chmod +x ./gradlew
-          ./gradlew assembleGithubRelease -PonlyAbi=arm64-v8a --stacktrace
+          ./gradlew assembleGithubRelease -PonlyAbi=arm64-v8a --no-daemon --max-workers=2 \
+            "-Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" --stacktrace
 
       - uses: actions/upload-artifact@v4
         with:
